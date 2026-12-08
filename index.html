@@ -423,6 +423,7 @@ var HOUSE_RULES = [
   '200 bonus chips awarded to any player on-site before 7:30 PM.',
   'Designated dealer at each table receives an extra 100 chips.',
   'Rebuys are allowed until the start of the 50/100 round. You may optionally rebuy a knockout chip at the same time.',
+  'Each rebuy costs 0.5 points (1 point on double points nights). Add-ons do not cost points.',
   'You must hold a knockout chip to be eligible to win a knockout bounty.',
   'Add-on option (before 50/100 begins): if you have fewer than 400 chips, you may add on for the initial buy-in amount (1200 chips). At the break, all players may add on — initial buy-in = 800 chips, or 1.5× buy-in = 1,200 chips (full stack).',
   'Payouts per game: Top 3 (50% / 30% / 20%). When the pot exceeds $1,000 on a single game, Top 5 pay out (45% / 25% / 15% / 10% / 5%).',
@@ -875,7 +876,7 @@ function renderGameHistory() {
       var dateStr = g.date ? g.date : (g.week ? 'Week ' + g.week : '');
       var rows = (g.results || []).slice().sort(function(a,b){ return b.pos - a.pos; }).map(function(r) {
         var extras = [];
-        if ((r.rebuys||0) > 0)        extras.push(r.rebuys + ' rebuy' + (r.rebuys > 1 ? 's' : ''));
+        if ((r.rebuys||0) > 0)        extras.push(r.rebuys + ' rebuy' + (r.rebuys > 1 ? 's' : '') + (r.rebuyPts < 0 ? ' (−' + (-r.rebuyPts) + ' pts)' : ''));
         if ((r.fullAddons||0) > 0)    extras.push(r.fullAddons + ' full add-on' + (r.fullAddons > 1 ? 's' : ''));
         if ((r.partialAddons||0) > 0) extras.push(r.partialAddons + ' partial' + (r.partialAddons > 1 ? 's' : ''));
         var extrasTag = extras.length

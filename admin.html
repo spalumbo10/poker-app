@@ -434,6 +434,11 @@ h2{font-size:17px;font-weight:600}
           <button class="primary sm" onclick="syncPush()">&#8679; Push to cloud</button>
         </div>
       </div>
+      <div class="inset row" style="flex-wrap:wrap;margin-bottom:12px">
+        <input type="number" id="all-dur" min="1" max="120" step="1" placeholder="Minutes" style="width:110px" onkeydown="if(event.key==='Enter')applyAllDurations()">
+        <button class="sm primary" onclick="applyAllDurations()">Apply to all levels</button>
+        <span style="font-size:12px;color:var(--text3)">Breaks are not changed</span>
+      </div>
       <div class="lvl-hdr"><span>#</span><span>Small</span><span>Big</span><span>Ante</span><span>Minutes</span><span></span></div>
       <div id="lvl-list"></div>
     </div>
@@ -552,6 +557,10 @@ h2{font-size:17px;font-weight:600}
             <button class="sm" onclick="exportToClipboard()" style="margin-left:auto">&#128203; Copy for Sheets</button>
             <button class="danger sm" onclick="resetSeason()">Reset</button>
           </div>
+        </div>
+        <div id="s-rebuy-notice" class="inset" style="display:none;margin-bottom:12px">
+          <div style="font-size:12px;color:var(--text2);margin-bottom:8px">Some games this season haven't had the rebuy point deduction applied.</div>
+          <button class="sm primary" onclick="applyRebuyPenalty()">Apply rebuy penalty</button>
         </div>
         <div id="s-standings"></div>
       </div>
@@ -1565,6 +1574,13 @@ function adjustKo(name, delta) {
   else S.game.knockouts[name] = next;
   renderKoList(); renderBustLog(); renderFloorStandings(); saveData(); pushLiveState(); syncPush(true);
 }
+var REBUY_PENALTY = 0.5;
+function rebuyPoints(rebuys, mult) { return rebuys > 0 ? -rebuys * REBUY_PENALTY * mult : 0; }
+function liveRebuyPoints(name) {
+  var count = (S.game.buyIns && S.game.buyIns[name]) || 1;
+  return rebuyPoints(count - 1, S.game.mult);
+}
+
 function renderKoList() {
   var el = document.getElementById('ko-list');
   var tot = document.getElementById('ko-pts-total');
@@ -1613,12 +1629,13 @@ function renderBustLog() {
   el.innerHTML=order.map(function(name,i){
     var bustPts=(i+1)*S.game.mult;
     var koPts=((S.game.knockouts&&S.game.knockouts[name])||0)*0.5*S.game.mult;
-    var total=bustPts+koPts;
+    var rbPts=liveRebuyPoints(name);
+    var total=bustPts+koPts+rbPts;
     var koBy = S.game.knockoutBy && S.game.knockoutBy[name];
     return '<div class="bust-row">'+
       '<span style="font-size:12px;color:var(--text3);min-width:52px">Out #'+(i+1)+'</span>'+
       '<span style="font-size:14px;font-weight:500;flex:1">'+esc(name)+(koBy?'<span style="font-size:11px;color:var(--orange);margin-left:6px">← '+esc(koBy)+'</span>':'')+'</span>'+
-      (koPts>0?'<span style="font-size:11px;color:var(--text3);margin-right:4px">'+bustPts+'+'+koPts+'ko</span>':'')+
+      (koPts>0||rbPts<0?'<span style="font-size:11px;color:var(--text3);margin-right:4px">'+bustPts+(koPts>0?'+'+koPts+'ko':'')+(rbPts<0?'−'+(-rbPts)+'rb':'')+'</span>':'')+
       '<span style="font-size:14px;font-weight:700;color:var(--accent);min-width:52px;text-align:right">'+total+' pt'+(total!==1?'s':'')+'</span>'+
       '<button class="sm" onclick="undoBust('+i+')" style="margin-left:4px" title="Undo">&#8617;</button>'+
       '</div>';
@@ -1649,7 +1666,8 @@ function finalizeGame() {
     var partAd   = (addons[name]||{}).partial || 0;
     var kosBought = koBuyIns[name] || 0;
     var koBy = (S.game.knockoutBy && S.game.knockoutBy[name]) || null;
-    return {name:name,pos:i+1,pts:bustPts+koPts+winPts,bustPts:bustPts,koPts:koPts,winPts:winPts,kos:kos[name]||0,rebuys:rebuys,fullAddons:fullAd,partialAddons:partAd,kosBought:kosBought,knockedOutBy:koBy};
+    var rbPts = rebuyPoints(rebuys, S.game.mult);
+    return {name:name,pos:i+1,pts:bustPts+koPts+winPts+rbPts,bustPts:bustPts,koPts:koPts,winPts:winPts,rebuyPts:rbPts,kos:kos[name]||0,rebuys:rebuys,fullAddons:fullAd,partialAddons:partAd,kosBought:kosBought,knockedOutBy:koBy};
   });
   results.forEach(function(r){
     if(!S.season.totals[r.name]) S.season.totals[r.name]=0;
@@ -1703,6 +1721,18 @@ function renderLevels() {
   }).join('');
 }
 function updLvl(i,key,val){ S.levels[i][key]=parseInt(val)||0; refreshBlindsDisp(); saveData(); syncPush(true); }
+function applyAllDurations() {
+  var mins = Number(document.getElementById('all-dur').value);
+  if (!Number.isInteger(mins) || mins < 1 || mins > 120) { toast('Enter whole minutes from 1 to 120'); return; }
+  var cur = S.levels[S.timer.lvlIdx];
+  // Only reset the clock if the current level hasn't started counting down
+  var untouched = cur && cur.type !== 'break' && !S.timer.running && S.timer.secsLeft === cur.dur*60;
+  S.levels.forEach(function(l){ if (l.type !== 'break') l.dur = mins; });
+  if (untouched) S.timer.secsLeft = mins*60;
+  renderLevels(); refreshBlindsDisp(); refreshTimerDisp(); saveData(); syncPush(true);
+  if (S.game) pushLiveState();
+  toast('All blind levels set to ' + mins + ' min');
+}
 function addLevel() {
   var last=null;
   for(var j=S.levels.length-1;j>=0;j--){if(S.levels[j].type==='blind'){last=S.levels[j];break;}}
@@ -1852,6 +1882,8 @@ function renderSeason() {
   var weekCount = Object.keys(weeksPlayed).length;
   var seasonNum = (S.pastSeasons || []).length + 1;
   setText('s-badge', 'Season ' + seasonNum + ' · ' + weekCount+' / 10 weeks');
+  var rbNotice = document.getElementById('s-rebuy-notice');
+  if (rbNotice) rbNotice.style.display = isAdminRole() && S.season.games.some(needsRebuyPenalty) ? '' : 'none';
   var sel=document.getElementById('s-standings');
   if(sel) {
     // Build cumulative money spent, winnings, and KO money per player across all finalized games
@@ -1939,7 +1971,7 @@ function renderSeason() {
       var rows=g.results.slice().reverse().map(function(r){
         var place=total-r.pos+1;
         var extras = [];
-        if (r.rebuys > 0)       extras.push(r.rebuys+' rebuy'+(r.rebuys>1?'s':''));
+        if (r.rebuys > 0)       extras.push(r.rebuys+' rebuy'+(r.rebuys>1?'s':'')+(r.rebuyPts<0?' (−'+(-r.rebuyPts)+' pts)':''));
         if (r.fullAddons > 0)   extras.push(r.fullAddons+' full add-on'+(r.fullAddons>1?'s':''));
         if (r.partialAddons > 0) extras.push(r.partialAddons+' partial add-on'+(r.partialAddons>1?'s':''));
         var extrasTag = extras.length
@@ -2005,7 +2037,8 @@ function geBuildResults(d) {
   var results = d.rows.map(function(r, i) {
     var pos = n - i;
     var bustPts = pos * mult, koPts = (r.kos||0) * 0.5 * mult, winPts = i === 0 ? mult : 0;
-    return { name: r.name.trim(), pos: pos, pts: bustPts + koPts + winPts, bustPts: bustPts, koPts: koPts, winPts: winPts,
+    var rbPts = rebuyPoints(r.rebuys||0, mult);
+    return { name: r.name.trim(), pos: pos, pts: bustPts + koPts + winPts + rbPts, bustPts: bustPts, koPts: koPts, winPts: winPts, rebuyPts: rbPts,
       kos: r.kos||0, rebuys: r.rebuys||0, fullAddons: r.fullAddons||0, partialAddons: r.partialAddons||0,
       kosBought: r.kosBought, knockedOutBy: (i !== 0 && r.knockedOutBy) || null };
   });
@@ -2091,7 +2124,7 @@ function renderGameEditor() {
   ov.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.75);z-index:9500;display:flex;align-items:center;justify-content:center;padding:12px';
   ov.innerHTML = '<div style="background:var(--bg2);border:1px solid var(--border2);border-radius:var(--r2);padding:18px;width:100%;max-width:680px;max-height:92vh;overflow-y:auto">'+
     '<div class="between" style="margin-bottom:4px"><h2>Edit game</h2><span class="badge b-blue">Season '+((S.pastSeasons||[]).length+1)+'</span></div>'+
-    '<div style="font-size:12px;color:var(--text3);margin-bottom:14px">Order rows by finishing place (#1 = winner). Points are recalculated from place, KOs and multiplier, and season standings are adjusted by the difference.</div>'+
+    '<div style="font-size:12px;color:var(--text3);margin-bottom:14px">Order rows by finishing place (#1 = winner). Points are recalculated from place, KOs, rebuys and multiplier, and season standings are adjusted by the difference.</div>'+
     '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(100px,1fr));gap:8px;margin-bottom:14px">'+
       field('week','Week',1)+field('gameInWeek','Game in week',1)+field('mult','Points multiplier',0.5)+field('buyIn','Buy-in ($)',1)+
     '</div>'+
@@ -2205,6 +2238,41 @@ function deleteGame() {
   closeGameEditor();
   refreshGameTab(); renderSeason(); renderFloorStandings(); updateSeasonStatus(); saveData();
   toast(title + ' deleted');
+  pushLiveState(); syncPush(true);
+}
+
+// Results saved before the rebuy rule have no rebuyPts, which also stops a second deduction
+function needsRebuyPenalty(g) {
+  return (g.results || []).some(function(r){ return r.rebuys > 0 && r.rebuyPts === undefined; });
+}
+
+function applyRebuyPenalty() {
+  if (!isAdminRole()) return;
+  var oldTotals = S.season.totals || {};
+  var totals = Object.assign({}, oldTotals);
+  var affected = {};
+  var games = S.season.games.map(function(g) {
+    return Object.assign({}, g, { results: (g.results || []).map(function(r) {
+      if (r.rebuyPts !== undefined) return r;
+      var rbPts = rebuyPoints(r.rebuys || 0, g.mult || 1);
+      if (rbPts) {
+        totals[r.name] = (totals[r.name] || 0) + rbPts;
+        affected[r.name] = (affected[r.name] || 0) + (r.rebuys || 0);
+      }
+      return Object.assign({}, r, { rebuyPts: rbPts, pts: (r.pts || 0) + rbPts });
+    }) });
+  });
+  var changes = Object.keys(affected).sort().map(function(n) {
+    return n + ' (' + affected[n] + ' rebuy' + (affected[n] > 1 ? 's' : '') + '): ' + (oldTotals[n] || 0) + ' → ' + totals[n] + ' pts';
+  });
+  if (!changes.length) return;
+  if (!confirm('Apply the rebuy penalty to the current season?\n\n' + changes.join('\n') + '\n\nThis updates the live site for everyone. Past seasons are not changed.')) return;
+
+  S.season.games = games;
+  S.season.totals = totals;
+  S.season.syncedAt = Date.now();
+  renderSeason(); renderFloorStandings(); saveData();
+  toast('Rebuy penalty applied');
   pushLiveState(); syncPush(true);
 }
 
@@ -2499,7 +2567,7 @@ function adjustBuyIns(name, delta) {
     if (!S.game.koBuyIns) S.game.koBuyIns = {};
     S.game.koBuyIns[name] = (S.game.koBuyIns[name] || 0) + 1;
   }
-  renderBuyInList(); renderFloorPot(); saveData(); pushLiveState(); syncPush(true);
+  renderBuyInList(); renderFloorPot(); renderBustLog(); renderFloorStandings(); saveData(); pushLiveState(); syncPush(true);
 }
 
 function adjustAddon(name, type, delta) {
@@ -2674,7 +2742,7 @@ function closeFloor() { document.getElementById('floor').classList.remove('on');
 function renderFloorStandings() {
   var el=document.getElementById('f-standings'); if(!el) return;
 
-  // Compute current-game points per player (bust pts + KO pts)
+  // Compute current-game points per player (bust pts + KO pts - rebuy penalty)
   var gamePts = {};
   if (S.game) {
     var kos = S.game.knockouts || {};
@@ -2688,6 +2756,9 @@ function renderFloorStandings() {
       if (gamePts[name] === undefined) {
         gamePts[name] = kos[name] * 0.5 * S.game.mult;
       }
+    });
+    S.game.players.forEach(function(name) {
+      gamePts[name] = (gamePts[name] || 0) + liveRebuyPoints(name);
     });
   }
 
@@ -2768,7 +2839,7 @@ function renderFloorStandings() {
       }
       var isBusted = S.game.bustOrder.indexOf(p.name) >= 0;
       if (isBusted) {
-        if (gp > 0) gameTag = '<span style="font-size:13px;color:#7aabff;font-weight:600;margin-left:6px">(+'+gp+')</span>';
+        if (gp !== 0) gameTag = '<span style="font-size:13px;color:#7aabff;font-weight:600;margin-left:6px">('+(gp>0?'+':'')+gp+')</span>';
       } else {
         // still playing — show money in
         var bi      = S.game.buyIn  || 0;
