@@ -1,4 +1,4 @@
-const CACHE = 'poker-v39';
+const CACHE = 'poker-v40';
 const FILES = ['./index.html', './admin.html', './manifest.json', './admin-manifest.json', './icon.svg', './icon-192.png', './icon-512.png'];
 
 self.addEventListener('install', function(e) {
